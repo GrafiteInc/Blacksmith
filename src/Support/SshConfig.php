@@ -33,12 +33,14 @@ class SshConfig
 
     /**
      * The Host name for an instance, prefixed with the project so instances from different projects don't clash.
+     * Always a single word, a space or line break would add patterns or directives to the config.
      */
     public function alias(string $instance): string
     {
-        $project = trim(preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) $this->project), '-');
+        $clean = fn (string $value) => preg_replace('/[^A-Za-z0-9._-]+/', '-', $value);
+        $project = trim($clean((string) $this->project), '-');
 
-        return $project !== '' ? "{$project}-{$instance}" : $instance;
+        return ltrim($clean($project !== '' ? "{$project}-{$instance}" : $instance), '-');
     }
 
     /**
@@ -91,6 +93,10 @@ class SshConfig
     public function block(string $instance, string $ip): string
     {
         $alias = $this->alias($instance);
+        $this->validate($alias, $ip);
+
+        // Quoted when it has spaces, ssh would read them as separate arguments.
+        $key = $this->key && preg_match('/\s/', $this->key) ? "\"{$this->key}\"" : $this->key;
 
         $lines = array_filter([
             static::begin($alias),
@@ -98,11 +104,33 @@ class SshConfig
             "    HostName {$ip}",
             "    User {$this->user}",
             $this->port !== 22 ? "    Port {$this->port}" : null,
-            $this->key ? "    IdentityFile {$this->key}" : null,
+            $key ? "    IdentityFile {$key}" : null,
             static::end($alias),
         ]);
 
         return implode(PHP_EOL, $lines).PHP_EOL;
+    }
+
+    /**
+     * Refuse values that could add directives to the config, such as a ProxyCommand after a line break.
+     */
+    protected function validate(string $alias, string $ip): void
+    {
+        if ($alias === '') {
+            throw new RuntimeException('The instance name has no characters that can be used as an SSH host.');
+        }
+
+        if (! filter_var($ip, FILTER_VALIDATE_IP) && ! preg_match('/\A[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\z/', $ip)) {
+            throw new RuntimeException("The address of {$alias} is not an IP address or hostname.");
+        }
+
+        if (! preg_match('/\A[A-Za-z0-9_][A-Za-z0-9_.-]*\z/', $this->user)) {
+            throw new RuntimeException('The Forge user is not a valid SSH user name.');
+        }
+
+        if ($this->key && preg_match('/[\x00-\x1F\x7F"]/', $this->key)) {
+            throw new RuntimeException('The SSH key path has a quote, line break or other control character in it.');
+        }
     }
 
     /**

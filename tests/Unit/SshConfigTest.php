@@ -5,6 +5,7 @@ namespace Tests\Unit;
 use Grafite\Blacksmith\Support\SshConfig;
 use Illuminate\Filesystem\Filesystem;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 
 class SshConfigTest extends TestCase
 {
@@ -112,5 +113,48 @@ class SshConfigTest extends TestCase
 
         $this->assertFileDoesNotExist($this->path);
         $this->assertFalse($this->config(enabled: false)->has('web-1'));
+    }
+
+    public function test_an_instance_name_cannot_add_directives_or_patterns()
+    {
+        $block = $this->config()->block("web\n    ProxyCommand id\nHost *", '203.0.113.1');
+
+        $this->assertSame(5, substr_count($block, PHP_EOL));
+        $this->assertStringContainsString("Host acme-web-ProxyCommand-id-Host-\n", $block);
+        $this->assertDoesNotMatchRegularExpression('/^\s*ProxyCommand/m', $block);
+
+        $this->assertSame('oProxyCommand-id', $this->config(null)->alias('-oProxyCommand=id'));
+    }
+
+    public function test_unsafe_values_are_refused_and_nothing_is_written()
+    {
+        $inject = "\n    ProxyCommand id";
+
+        $puts = [
+            'address' => fn () => $this->config()->put('web-1', '203.0.113.1'.$inject),
+            'address line break' => fn () => $this->config()->put('web-1', "203.0.113.1\n"),
+            'address space' => fn () => $this->config()->put('web-1', '203.0.113.1 id'),
+            'address option' => fn () => $this->config()->put('web-1', '-oProxyCommand=id'),
+            'user' => fn () => (new SshConfig($this->path, true, 'acme', 'forge'.$inject))->put('web-1', '203.0.113.1'),
+            'key' => fn () => $this->config(key: '~/.ssh/forge'.$inject)->put('web-1', '203.0.113.1'),
+            'key quote' => fn () => $this->config(key: '~/.ssh/a" b')->put('web-1', '203.0.113.1'),
+            'empty alias' => fn () => $this->config(null)->put('***', '203.0.113.1'),
+        ];
+
+        foreach ($puts as $name => $put) {
+            try {
+                $put();
+                $this->fail("The {$name} was accepted.");
+            } catch (RuntimeException) {
+                $this->assertFileDoesNotExist($this->path);
+            }
+        }
+    }
+
+    public function test_ipv6_hostnames_and_keys_with_spaces_are_written()
+    {
+        $this->assertStringContainsString("HostName 2001:db8::1\n", $this->config()->block('web-1', '2001:db8::1'));
+        $this->assertStringContainsString("HostName web-1.example.com\n", $this->config()->block('web-1', 'web-1.example.com'));
+        $this->assertStringContainsString("IdentityFile \"~/My Keys/forge\"\n", $this->config(key: '~/My Keys/forge')->block('web-1', '203.0.113.1'));
     }
 }
