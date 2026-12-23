@@ -39,8 +39,38 @@ abstract class TestCase extends OrchestraTestCase
         $app['config']->set('blacksmith.forge_token', 'test-token');
         $app['config']->set('blacksmith.poll_interval', 0);
 
+        // Every other env() value in config/blacksmith.php, so BLACKSMITH_* variables in the
+        // developer's shell can't change a result or reach a real service.
+        $app['config']->set('blacksmith.forge_organization', null);
+        $app['config']->set('blacksmith.forge_credential', null);
+        $app['config']->set('blacksmith.backup_storage', [
+            'driver' => 's3',
+            'key' => null,
+            'secret' => null,
+            'region' => null,
+            'bucket' => null,
+            'url' => null,
+        ]);
+        $app['config']->set('blacksmith.ssh', ['user' => 'root', 'key' => null, 'port' => 22]);
+        $app['config']->set('blacksmith.server_provider', 'digitalocean');
+        $app['config']->set('blacksmith.server_provider_token', null);
+        $app['config']->set('blacksmith.server_provider_options.digitalocean', [
+            'size' => 's-1vcpu-1gb-35gb-intel',
+            'region' => 'tor1',
+            'image' => 'ubuntu-24-04-x64',
+            'vpc_uuid' => false,
+            'backups' => false,
+            'ipv6' => false,
+            'monitoring' => true,
+        ]);
+        $app['config']->set('blacksmith.dns', [
+            'provider' => null,
+            'cloudflare' => ['token' => null, 'proxied' => true, 'zones' => []],
+        ]);
+
         // Tests that cover these turn the sudo password back on, nothing writes to the real ~/.ssh/config.
         $app['config']->set('blacksmith.sudo_password', false);
+        $app['config']->set('blacksmith.ssh_config.enabled', true);
         $app['config']->set('blacksmith.ssh_config.path', $this->root.'/ssh_config');
 
         // The fixtures are built around these, so bumping the shipped defaults doesn't break the suite.
