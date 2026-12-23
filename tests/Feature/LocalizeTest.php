@@ -188,4 +188,18 @@ class LocalizeTest extends TestCase
 
         $this->assertNull($this->state()->dnsZone('example.com'));
     }
+
+    public function test_a_site_with_an_unsafe_name_is_skipped()
+    {
+        $forge = $this->forge();
+        $forge->shouldReceive('sites')->with(100)->andReturn([$this->site(['id' => 666, 'name' => '../../outside']), $this->site()]);
+        $this->mockServer($forge, ['id' => 100], ['id' => 200], "APP_NAME=Example\n");
+
+        $this->artisan('blacksmith:localize', ['--server' => 100, '--instance' => 'prod'])
+            ->expectsOutputToContain('Skipped site 666')
+            ->assertSuccessful();
+
+        $this->assertSame(['example.com'], $this->blueprints()->sites());
+        $this->assertSame(['example.com'], $this->state()->sitesFor('prod'));
+    }
 }

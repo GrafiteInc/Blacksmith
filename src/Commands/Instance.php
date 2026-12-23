@@ -4,6 +4,7 @@ namespace Grafite\Blacksmith\Commands;
 
 use Grafite\Blacksmith\Actions\BuildInstance;
 use Grafite\Blacksmith\Actions\PointDns;
+use Grafite\Blacksmith\Blueprint\BlueprintRepository;
 use RuntimeException;
 
 class Instance extends BlacksmithCommand
@@ -40,6 +41,8 @@ class Instance extends BlacksmithCommand
         $sites = $this->option('site') ?: $this->blueprints()->sites();
 
         try {
+            BlueprintRepository::assertName($name, 'instance');
+
             if ($this->option('dns') && ! PointDns::enabled()) {
                 throw new RuntimeException('--dns needs a DNS provider, set BLACKSMITH_DNS_PROVIDER=cloudflare and BLACKSMITH_CLOUDFLARE_TOKEN.');
             }

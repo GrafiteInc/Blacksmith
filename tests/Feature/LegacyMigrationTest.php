@@ -91,4 +91,18 @@ class LegacyMigrationTest extends TestCase
 
         $this->assertSame(100, $this->state()->instance('production')['server_id']);
     }
+
+    public function test_a_v1_site_with_an_unsafe_domain_is_skipped()
+    {
+        $this->writeLegacyServer(100, [
+            'server' => ['id' => 100, 'name' => 'Production'],
+            'sites' => [['id' => 1, 'domain' => '../../outside'], ['id' => 200, 'domain' => 'example.com']],
+        ]);
+
+        $this->app->make(LegacyMigrator::class)->migrate();
+
+        $this->assertSame(['example.com'], $this->blueprints()->sites());
+        $this->assertSame(['example.com'], $this->state()->sitesFor('production'));
+        $this->assertFileExists($this->root.'/legacy/100/config.json');
+    }
 }

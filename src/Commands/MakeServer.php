@@ -4,6 +4,7 @@ namespace Grafite\Blacksmith\Commands;
 
 use Grafite\Blacksmith\Actions\ProvisionServer;
 use Grafite\Blacksmith\Actions\SyncServer;
+use Grafite\Blacksmith\Blueprint\BlueprintRepository;
 use RuntimeException;
 
 class MakeServer extends BlacksmithCommand
@@ -36,6 +37,8 @@ class MakeServer extends BlacksmithCommand
         $instance = $this->argument('instance');
 
         try {
+            BlueprintRepository::assertName($instance, 'instance');
+
             $this->ensureProfile($this->option('profile'));
 
             $provision->reportUsing($this->reporter())

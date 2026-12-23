@@ -9,6 +9,7 @@ use Grafite\Blacksmith\Support\Defaults;
 use Grafite\Blacksmith\Support\EnvFile;
 use Grafite\Blacksmith\Support\ReportsProgress;
 use Illuminate\Support\Str;
+use RuntimeException;
 
 /**
  * Converts the v1 layout, .blacksmith/{serverId}/config.json (or .blacksmith/config.json),
@@ -66,6 +67,14 @@ class LegacyMigrator
             ]);
 
             foreach ($config['sites'] ?? [] as $site) {
+                try {
+                    BlueprintRepository::assertName((string) ($site['domain'] ?? ''), 'site');
+                } catch (RuntimeException $exception) {
+                    $this->report("{$instance}: Skipped a site: {$exception->getMessage()}", 'warn');
+
+                    continue;
+                }
+
                 $this->migrateSite($instance, $directory, $site);
 
                 if (($server['type'] ?? null) === 'loadbalancer' && ! empty($site['balancing'])) {

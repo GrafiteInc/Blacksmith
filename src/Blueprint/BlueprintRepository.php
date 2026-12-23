@@ -25,6 +25,30 @@ class BlueprintRepository
         return $this->root;
     }
 
+    /**
+     * Whether a site, profile or instance name is safe to use as a single file or directory name.
+     */
+    public static function isValidName(string $value, bool $spaces = false): bool
+    {
+        $pattern = $spaces ? '/\A[A-Za-z0-9_][A-Za-z0-9 ._-]*\z/' : '/\A[A-Za-z0-9_][A-Za-z0-9._-]*\z/';
+
+        return strlen($value) <= 253 && ! str_contains($value, '..') && preg_match($pattern, $value) === 1;
+    }
+
+    /**
+     * Profile and instance names are chosen by the user and may have spaces, site names are hostnames.
+     */
+    public static function assertName(string $value, string $label): string
+    {
+        $spaces = $label !== 'site';
+
+        if (! static::isValidName($value, $spaces)) {
+            throw new RuntimeException("Invalid {$label} name ".json_encode($value, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE).', use letters, numbers, '.($spaces ? 'spaces, ' : '').'dots, dashes and underscores.');
+        }
+
+        return $value;
+    }
+
     public function ensureRoot(): void
     {
         foreach ([$this->root, $this->root.'/servers', $this->root.'/sites'] as $directory) {
@@ -70,7 +94,7 @@ class BlueprintRepository
 
     public function profilePath(string $name): string
     {
-        return $this->root.'/servers/'.$name.'.json';
+        return $this->root.'/servers/'.static::assertName($name, 'profile').'.json';
     }
 
     public static function defaultProfile(string $type = 'app'): array
@@ -133,7 +157,7 @@ class BlueprintRepository
 
     public function sitePath(string $domain): string
     {
-        return $this->root.'/sites/'.$domain;
+        return $this->root.'/sites/'.static::assertName($domain, 'site');
     }
 
     public static function defaultSite(string $domain): array
@@ -198,7 +222,7 @@ class BlueprintRepository
 
     public function envOverridePath(string $domain, string $instance): string
     {
-        return $this->sitePath($domain).'/.env.'.$instance;
+        return $this->sitePath($domain).'/.env.'.static::assertName($instance, 'instance');
     }
 
     public function deployScript(string $domain): string

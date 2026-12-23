@@ -14,6 +14,7 @@ use Illuminate\Support\Str;
 use Laravel\Forge\Resources\Server;
 use Laravel\Forge\Resources\ServerTypes;
 use Laravel\Forge\Resources\Site;
+use RuntimeException;
 
 /**
  * Copy a Forge server's configuration into blueprints and state.
@@ -34,6 +35,10 @@ class PullFromForge
 
     public function server(int|string $serverId, ?string $instance = null, ?string $profile = null): string
     {
+        if (! is_null($instance)) {
+            BlueprintRepository::assertName($instance, 'instance');
+        }
+
         $server = $this->forge->server((int) $serverId);
 
         $instance ??= $this->state->instanceForServer($server->id) ?? Str::slug($server->name);
@@ -51,7 +56,8 @@ class PullFromForge
 
         $this->report("{$instance}: Server {$server->name} ({$server->id}) using profile {$profile}");
 
-        $sites = collect($this->forge->sites($server->id))->reject(fn ($site) => $site->name === 'default');
+        $sites = collect($this->forge->sites($server->id))->reject(fn ($site) => $site->name === 'default')
+            ->filter(fn ($site) => $this->hasValidName($instance, $site));
 
         if ($server->type === ServerTypes::LOADBALANCER) {
             foreach ($sites as $site) {
@@ -68,6 +74,22 @@ class PullFromForge
         }
 
         return $instance;
+    }
+
+    /**
+     * Site names become directories, one that can't be is skipped so the server's other sites are still pulled.
+     */
+    protected function hasValidName(string $instance, Site $site): bool
+    {
+        try {
+            BlueprintRepository::assertName((string) $site->name, 'site');
+        } catch (RuntimeException $exception) {
+            $this->report("{$instance}: Skipped site {$site->id}: {$exception->getMessage()}", 'warn');
+
+            return false;
+        }
+
+        return true;
     }
 
     public static function profileNameFor(?string $type): string
