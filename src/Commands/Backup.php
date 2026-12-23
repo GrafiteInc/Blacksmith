@@ -44,21 +44,28 @@ class Backup extends BlacksmithCommand
             return self::FAILURE;
         }
 
+        [$files, $unsafe] = $this->files($root);
+
+        if ($unsafe) {
+            $this->error('Nothing was backed up, these are symlinks or point outside of '.$root.':');
+
+            foreach ($unsafe as $name) {
+                $this->line('  '.$name);
+            }
+
+            $this->line('Replace them with real files, or remove them, and run the backup again.');
+
+            return self::FAILURE;
+        }
+
         $path = 'blacksmith_backups/'.date('Y-m-d-H-i').'-'.config('blacksmith.project').'-backup.zip';
         $archive = tempnam(sys_get_temp_dir(), 'blacksmith');
 
         $zip = new ZipArchive;
         $zip->open($archive, ZipArchive::CREATE | ZipArchive::OVERWRITE);
 
-        $files = new RecursiveIteratorIterator(
-            new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS),
-            RecursiveIteratorIterator::LEAVES_ONLY
-        );
-
-        foreach ($files as $file) {
-            if (! $file->isDir()) {
-                $zip->addFile($file->getRealPath(), substr($file->getPathname(), strlen($root) + 1));
-            }
+        foreach ($files as $name => $file) {
+            $zip->addFile($file, $name);
         }
 
         $zip->close();
@@ -70,5 +77,40 @@ class Backup extends BlacksmithCommand
         $this->info('Backup saved to '.$path);
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The files to back up (archive name => real path), and the names of any that would
+     * copy something from outside of the blacksmith directory into the backup.
+     */
+    protected function files(string $root): array
+    {
+        $files = [];
+        $unsafe = [];
+        $realRoot = rtrim((string) realpath($root), DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR;
+
+        $entries = new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::LEAVES_ONLY
+        );
+
+        foreach ($entries as $entry) {
+            $name = substr($entry->getPathname(), strlen($root) + 1);
+
+            // Checked before isDir(), which follows links and would leave a linked directory out unnoticed.
+            if ($entry->isLink()) {
+                $unsafe[] = $name;
+            } elseif (! $entry->isDir()) {
+                $path = $entry->getRealPath();
+
+                if ($path !== false && str_starts_with($path, $realRoot)) {
+                    $files[$name] = $path;
+                } else {
+                    $unsafe[] = $name;
+                }
+            }
+        }
+
+        return [$files, $unsafe];
     }
 }
