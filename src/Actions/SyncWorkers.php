@@ -10,6 +10,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Laravel\Forge\Resources\BackgroundProcess;
 use Laravel\Forge\Resources\Site;
+use RuntimeException;
 
 /**
  * Queue workers, run as Forge background processes in the site's directory.
@@ -51,7 +52,7 @@ class SyncWorkers
      */
     public function sync(int $serverId, ?Site $site, array $workers, Plan $plan, string $label = ''): void
     {
-        $desired = collect($workers)->map(fn ($worker) => static::normalize($worker));
+        $desired = collect($workers)->map(fn ($worker) => static::validate($worker));
         $existing = $site ? $this->processes($serverId, $site) : collect();
 
         $signature = fn ($workers) => $workers->map(fn ($worker) => static::toCommand($worker).' x'.$worker['processes'])->sort()->values()->toArray();
@@ -141,7 +142,7 @@ class SyncWorkers
 
     public static function payload(Site $site, array $worker): array
     {
-        $worker = static::normalize($worker);
+        $worker = static::validate($worker);
 
         return [
             'name' => "{$site->name} {$worker['connection']}:{$worker['queue']}",
@@ -161,13 +162,30 @@ class SyncWorkers
         return collect([
             Php::binary($worker['php_version']),
             'artisan queue:work',
-            $worker['connection'],
-            '--queue='.$worker['queue'],
+            static::argument((string) $worker['connection']),
+            '--queue='.static::argument((string) $worker['queue']),
             '--sleep='.$worker['sleep'],
             '--timeout='.$worker['timeout'],
             is_null($worker['tries']) ? null : '--tries='.$worker['tries'],
             $worker['force'] ? '--force' : null,
         ])->filter()->implode(' ');
+    }
+
+    /**
+     * Quote a value for the shell. Values that don't need it are left as they are,
+     * so they still match the workers already on Forge.
+     */
+    protected static function argument(string $value): string
+    {
+        return preg_match('/\A[A-Za-z0-9_.,:\/@-]+\z/', $value) ? $value : escapeshellarg($value);
+    }
+
+    /**
+     * Undo the quoting from argument().
+     */
+    protected static function unquote(string $value): string
+    {
+        return preg_replace_callback("/'([^']*)'|\\\\(.)/s", fn ($match) => $match[2] ?? $match[1], $value);
     }
 
     /**
@@ -177,15 +195,18 @@ class SyncWorkers
     {
         $command = (string) $process->command;
 
-        preg_match('/^(\S+)\s+artisan\s+queue:work(?:\s+([^-\s]\S*))?/', $command, $matches);
-        preg_match_all('/--([a-z-]+)(?:=(\S+))?/', $command, $options, PREG_SET_ORDER);
+        // A value runs to the next space that isn't quoted or escaped.
+        $value = "(?:'[^']*'|\\\\.|[^\\s'\\\\])+";
 
-        $options = collect($options)->mapWithKeys(fn ($option) => [$option[1] => $option[2] ?? true]);
+        preg_match("/^(\\S+)\\s+artisan\\s+queue:work(?:\\s+(?!-)({$value}))?/s", $command, $matches);
+        preg_match_all("/(?<=\\s)--([a-z-]+)(?:=({$value}))?/s", $command, $options, PREG_SET_ORDER);
+
+        $options = collect($options)->mapWithKeys(fn ($option) => [$option[1] => isset($option[2]) ? static::unquote($option[2]) : true]);
         $binary = $matches[1] ?? 'php';
 
         // queue:work's own defaults apply when an option is missing from the command.
         return static::normalize([
-            'connection' => $matches[2] ?? static::fields()['connection'],
+            'connection' => isset($matches[2]) ? static::unquote($matches[2]) : static::fields()['connection'],
             'queue' => $options->get('queue', 'default'),
             'timeout' => $options->get('timeout', 60),
             'sleep' => $options->get('sleep', 3),
@@ -195,6 +216,33 @@ class SyncWorkers
             'force' => $options->has('force'),
             'php_version' => preg_match('/^php(\d)\.(\d+)$/', $binary, $version) ? "php{$version[1]}{$version[2]}" : 'php',
         ]);
+    }
+
+    /**
+     * A normalized worker that is safe to create. Workers read from Forge are only
+     * normalized, so one made outside Blacksmith can still be listed and removed.
+     */
+    public static function validate(array $worker): array
+    {
+        $worker = static::normalize($worker);
+
+        $valid = fn ($value, int $length, string $pattern) => (is_string($value) || is_int($value)) && strlen((string) $value) <= $length && preg_match($pattern, (string) $value) === 1;
+
+        if (! $valid($worker['connection'], 64, '/\A[A-Za-z0-9_.][A-Za-z0-9_.-]*\z/')) {
+            throw new RuntimeException('Invalid worker connection '.static::describe($worker['connection']).', use the name of a connection in config/queue.php (letters, numbers, dots, dashes and underscores).');
+        }
+
+        // Names separated by commas, with the characters SQS URLs and Redis {hash tags} need.
+        if (! $valid($worker['queue'], 1024, '/\A[A-Za-z0-9_.:\/@{}-]+(?:,[A-Za-z0-9_.:\/@{}-]+)*\z/')) {
+            throw new RuntimeException('Invalid worker queue '.static::describe($worker['queue']).', use queue names separated by commas, without spaces.');
+        }
+
+        return $worker;
+    }
+
+    protected static function describe(mixed $value): string
+    {
+        return Str::limit((string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE), 100);
     }
 
     public static function normalize(array $worker): array

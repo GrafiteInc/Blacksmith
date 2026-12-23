@@ -5,6 +5,8 @@ namespace Tests\Unit;
 use Grafite\Blacksmith\Actions\SyncWorkers;
 use Laravel\Forge\Resources\BackgroundProcess;
 use Laravel\Forge\Resources\Site;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\TestCase;
 
 class SyncWorkersTest extends TestCase
@@ -46,5 +48,69 @@ class SyncWorkersTest extends TestCase
             'processes' => 2,
             'stopwaitsecs' => 10,
         ], SyncWorkers::payload($site, ['connection' => 'redis', 'processes' => 2, 'daemon' => true]));
+    }
+
+    public static function unsafeValues(): array
+    {
+        return array_map(fn ($value) => [$value], [
+            'space' => 'a b',
+            'single quote' => "a'b",
+            'double quote' => 'a"b',
+            'semicolon' => 'a;id',
+            'substitution' => '$(id)',
+            'backticks' => '`id`',
+            'pipe' => 'a|id',
+            'line break' => "a\nid",
+            'trailing line break' => "a\n",
+            'backslash' => 'a\\b',
+            'empty' => '',
+            'too long' => str_repeat('a', 1025),
+        ]);
+    }
+
+    #[DataProvider('unsafeValues')]
+    public function test_unsafe_values_are_rejected_and_quoted(string $value)
+    {
+        $site = new Site(['id' => 200, 'name' => 'example.com', 'user' => 'forge']);
+
+        foreach (['connection', 'queue'] as $field) {
+            try {
+                SyncWorkers::payload($site, [$field => $value]);
+                $this->fail("The {$field} was accepted.");
+            } catch (RuntimeException $exception) {
+                $this->assertStringContainsString("Invalid worker {$field}", $exception->getMessage());
+            }
+        }
+
+        // The command is safe without the validation too: the shell sees each value as one argument.
+        $command = SyncWorkers::toCommand(['connection' => $value, 'queue' => $value]);
+        $arguments = shell_exec('printf "%s\\0" '.substr($command, strlen('php artisan queue:work ')));
+
+        $this->assertSame([$value, '--queue='.$value, '--sleep=10', '--timeout=60', ''], explode("\0", $arguments));
+
+        $worker = SyncWorkers::fromProcess(new BackgroundProcess(['command' => $command]));
+
+        $this->assertSame($value, $worker['connection']);
+        $this->assertSame($value, $worker['queue']);
+    }
+
+    public function test_a_connection_cannot_be_an_option()
+    {
+        $this->expectException(RuntimeException::class);
+
+        SyncWorkers::validate(['connection' => '--once']);
+    }
+
+    public function test_sqs_urls_and_redis_hash_tags_are_valid_queues()
+    {
+        foreach (['https://sqs.us-east-1.amazonaws.com/123/jobs.fifo', '{high},{default}', 'tenant:1,mail_out'] as $queue) {
+            $worker = SyncWorkers::validate(['queue' => $queue]);
+
+            $this->assertSame($queue, SyncWorkers::fromProcess(new BackgroundProcess(['command' => SyncWorkers::toCommand($worker)]))['queue']);
+        }
+
+        // Written before values were quoted, it's still the same worker.
+        $existing = SyncWorkers::fromProcess(new BackgroundProcess(['command' => 'php artisan queue:work redis --queue={default} --sleep=10 --timeout=60']));
+        $this->assertSame(SyncWorkers::toCommand(['connection' => 'redis', 'queue' => '{default}']), SyncWorkers::toCommand($existing));
     }
 }

@@ -480,4 +480,20 @@ class ReplaceTest extends TestCase
             ->expectsOutputToContain('did not finish building')
             ->assertFailed();
     }
+
+    public function test_cutover_with_an_invalid_worker_stops_before_changing_anything()
+    {
+        $this->seedBlueprint(['workers' => [['connection' => 'redis', 'queue' => '$(id)']]]);
+        $this->seedReplacement();
+
+        $forge = $this->forge();
+        $forge->shouldNotReceive('deleteScheduledJob', 'deleteBackgroundProcess');
+
+        $this->artisan('blacksmith:replace', ['instance' => 'prod', '--cutover' => true])
+            ->expectsOutputToContain('Invalid worker queue')
+            ->assertFailed();
+
+        $this->assertSame(100, $this->state()->instance('prod')['server_id']);
+        $this->assertTrue($this->state()->hasInstance('prod-next'));
+    }
 }

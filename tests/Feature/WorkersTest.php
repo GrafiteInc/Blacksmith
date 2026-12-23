@@ -69,4 +69,18 @@ class WorkersTest extends TestCase
             ->expectsOutputToContain('Site 200 was not found on Forge')
             ->assertFailed();
     }
+
+    public function test_an_invalid_worker_leaves_the_existing_workers_running()
+    {
+        $this->seedBlueprint(['workers' => [['connection' => 'redis', 'queue' => 'default; id']]]);
+
+        $forge = $this->forge();
+        $forge->shouldReceive('site')->with(100, 200)->andReturn($this->site());
+        $forge->shouldReceive('backgroundProcesses')->andReturn([$this->worker(1)]);
+        $forge->shouldNotReceive('createBackgroundProcess', 'deleteBackgroundProcess');
+
+        $this->artisan('blacksmith:workers', ['action' => 'up'])
+            ->expectsOutputToContain('Invalid worker queue')
+            ->assertFailed();
+    }
 }

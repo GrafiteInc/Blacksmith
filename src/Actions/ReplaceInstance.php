@@ -138,6 +138,13 @@ class ReplaceInstance
         $roles = collect($this->state->sitesFor($instance))
             ->mapWithKeys(fn ($domain) => [$domain => $this->state->roleFor($instance, $domain)]);
 
+        // Checked before anything is stopped, so a bad worker can't leave the site without its workers.
+        foreach ($roles as $domain => $role) {
+            if ($role === 'primary') {
+                array_map(SyncWorkers::validate(...), $this->blueprints->site($domain)['workers']);
+            }
+        }
+
         $this->ensureDeployed($replacement, $roles->toArray());
 
         foreach ($roles as $domain => $role) {
