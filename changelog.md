@@ -3,6 +3,17 @@ All notable changes to this project will be documented in this file.
 This project adheres to [Semantic Versioning](http://semver.org/).
 ----
 
+## [v2.2.0] - 2026-12-31
+
+### Fix
+- validate SSH config values and quote key path
+- refuse symlinks and outside paths
+- reject unsafe worker queue and connection values
+- reject unsafe site and instance names
+
+### Test
+- isolate blacksmith env vars in tests
+
 ## [v2.1.8] - 2026-12-23
 
 ### Fix
